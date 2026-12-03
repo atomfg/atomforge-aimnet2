@@ -23,6 +23,7 @@ its downloads in ~/.cache/aimnet, or $AIMNET_CACHE_DIR):
 
 import hashlib
 import json
+import platform
 import warnings
 from importlib.metadata import version
 from pathlib import Path
@@ -185,6 +186,9 @@ def main() -> None:
             name: version(name)
             for name in ("aimnet", "torch", "warp-lang", "nvalchemi-toolkit-ops")
         },
+        # float32 results differ between CPU architectures; test_values.py
+        # widens the force tolerance when it runs on another one.
+        "recorded_on": {"system": platform.system(), "machine": platform.machine()},
         "structures": {},
         "models": {},
     }

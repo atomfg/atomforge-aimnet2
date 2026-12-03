@@ -15,6 +15,7 @@ Runs every checkpoint, so it downloads all 24 (about 210 MB).
 """
 
 import json
+import platform
 from pathlib import Path
 
 import numpy as np
@@ -31,7 +32,13 @@ CPU_F32 = ExecutionResources(accelerator="cpu", precision="f32", strict=True)
 
 # Same checkpoint, same code, float32: what remains is float32 rounding.
 ENERGY_PER_ATOM = 1e-5  # eV
-FORCES = 1e-4  # eV/Å
+FORCES_SAME_MACHINE = 1e-4  # eV/Å
+# On another CPU architecture float32 kernels round differently: CI's x86
+# runners reproduced the arm64 Mac's forces for nse-2 on the periodic water
+# box only to 1.95e-4 eV/Å (relative 7.6e-5, on forces of about 3.6 eV/Å);
+# energies and the other 23 checkpoints stayed within the same-machine
+# tolerances.
+FORCES_OTHER_MACHINE = 1e-3  # eV/Å
 STRESS = 1e-5  # eV/Å³
 # atomforge's stress against the finite difference of aimnet's energy
 # (aimnet2_values.py, strain step 1e-3 on the 74 Å³ water box). The energy is
@@ -42,6 +49,13 @@ STRESS = 1e-5  # eV/Å³
 # 0.066 eV/Å³ at its largest, so a sign or component-order error is far
 # outside this tolerance.
 STRESS_FINITE_DIFFERENCE = 5e-4  # eV/Å³
+RECORDED_ON = VALUES["recorded_on"]
+SAME_MACHINE = RECORDED_ON == {
+    "system": platform.system(),
+    "machine": platform.machine(),
+}
+FORCES = FORCES_SAME_MACHINE if SAME_MACHINE else FORCES_OTHER_MACHINE
+
 # A rotation changes only the float32 rounding.
 ROTATION_ENERGY = 1e-4  # eV, for ethanol's total energy
 ROTATION_FORCES = 1e-4  # eV/Å

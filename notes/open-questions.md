@@ -41,3 +41,9 @@
   in the cache directory and removes it in a `finally`. A worker killed with
   SIGKILL during a download leaves the file behind; nothing cleans it up
   (it is never read, since only the renamed file is).
+- **Value tolerances across CPUs (settled, 2026-12-03).** CI's x86 runners
+  reproduced the arm64-recorded forces of nse-2 on the periodic water box only
+  to 1.95e-4 eV/Å, above the same-machine 1e-4. The values file now records
+  the machine it was made on; `test_values.py` compares forces at 1e-4 eV/Å on
+  that machine and at 1e-3 eV/Å elsewhere. Energies and stress keep their
+  tolerances.
