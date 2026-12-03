@@ -1,0 +1,106 @@
+"""atomforge's numbers against aimnet's own, computed outside atomforge by
+aimnet2_values.py with aimnet's ASE calculator, for all 24 checkpoints:
+neutral, charged and open-shell molecules, a Pd complex, a periodic water
+box with stress and a water layer periodic in two directions, each with the
+charge and multiplicity it is given.
+Also checks the pinned hashes against the files aimnet downloaded, and that
+rotating a molecule leaves every checkpoint's energy unchanged and rotates
+its forces (the contracts check this for member 0 only).
+
+Runs every checkpoint, so it downloads all 24 (about 210 MB).
+
+    uv run pytest --atomforge-runtime tests/test_values.py
+"""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from atomforge_core.property import Property
+from atomforge_core.resources.resource_models import ExecutionResources
+from atomforge_core.structure import StructureData
+
+from atomforge_aimnet2.definitions import CHECKPOINTS
+from atomforge_aimnet2.spec import AIMNet2
+
+VALUES = json.loads((Path(__file__).parent / "aimnet2_values.json").read_text())
+CPU_F32 = ExecutionResources(accelerator="cpu", precision="f32", strict=True)
+
+# Same checkpoint, same code, float32: what remains is float32 rounding.
+ENERGY_PER_ATOM = 1e-5  # eV
+FORCES = 1e-4  # eV/Å
+STRESS = 1e-5  # eV/Å³
+# A rotation changes only the float32 rounding.
+ROTATION_ENERGY = 1e-4  # eV, for ethanol's total energy
+ROTATION_FORCES = 1e-4  # eV/Å
+
+
+def variant(name: str) -> tuple[str, int]:
+    family, member = name.rsplit("-", 1)
+    return family, int(member)
+
+
+def voigt(stress) -> list[float]:
+    s = np.asarray(stress)
+    return [s[0, 0], s[1, 1], s[2, 2], s[1, 2], s[0, 2], s[0, 1]]
+
+
+def test_every_checkpoint_has_values():
+    assert {variant(name) for name in VALUES["models"]} == set(CHECKPOINTS)
+
+
+def test_pins_match_the_files_aimnet_downloaded():
+    for name, model in VALUES["models"].items():
+        assert model["checkpoint_sha256"] == CHECKPOINTS[variant(name)].sha256
+
+
+def test_charged_and_open_shell_structures_are_covered():
+    structures = VALUES["structures"]
+    nse = VALUES["models"]["nse-0"]["values"]
+    assert any(structures[name]["charge"] > 0 for name in nse)
+    assert any(structures[name]["charge"] < 0 for name in nse)
+    assert {structures[name]["spin_multiplicity"] for name in nse} >= {1, 2, 3}
+
+
+@pytest.mark.parametrize("name", list(VALUES["models"]))
+def test_rotation_leaves_the_energy_unchanged(name):
+    rotation = VALUES["models"][name]["rotation"]
+    assert rotation["energy"] <= ROTATION_ENERGY
+    assert rotation["forces"] <= ROTATION_FORCES
+
+
+@pytest.mark.atomforge_runtime
+@pytest.mark.parametrize("name", list(VALUES["models"]))
+def test_matches_aimnet(atomforge_backend, name):
+    from atomforge_builtins.task.single_point import SinglePoint
+
+    family, member = variant(name)
+    spec = AIMNet2(model=family, member=member)
+    for structure_name, expected in VALUES["models"][name]["values"].items():
+        structure = StructureData(**VALUES["structures"][structure_name])
+        properties = {Property.ENERGY, Property.FORCES}
+        if all(structure.pbc):
+            properties.add(Property.STRESS)
+        task = SinglePoint(structure=structure, properties=frozenset(properties))
+        result = atomforge_backend.execute(task, model=spec, exec_resources=CPU_F32)
+
+        n_atoms = len(structure.numbers)
+        assert abs(result.energy - expected["energy"]) / n_atoms <= ENERGY_PER_ATOM, (
+            structure_name
+        )
+        np.testing.assert_allclose(
+            np.asarray(result.forces),
+            expected["forces"],
+            rtol=0,
+            atol=FORCES,
+            err_msg=structure_name,
+        )
+        if "stress" in expected:
+            np.testing.assert_allclose(
+                voigt(result.stress),
+                expected["stress"],
+                rtol=0,
+                atol=STRESS,
+                err_msg=structure_name,
+            )

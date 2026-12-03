@@ -1,34 +1,48 @@
 from atomforge_core.env.env import EnvironmentSpec
 from atomforge_core.env.factory import DependencySummary, EnvironmentFactory
 
-from atomforge_aimnet2.spec import TorchLJ
+from atomforge_aimnet2.spec import AIMNet2
 
-# The worker environment. These are the model's real dependencies; the host never
-# installs them. "tested" pins what the plugin is tested against, "latest" lets
-# users opt into newer versions. numpy is listed because ModelResult holds numpy
-# arrays and torch does not require numpy. Its pin must also exist on the
-# CPU-only torch index that CI uses, which mirrors numpy with some delay.
-TESTED_REQUIREMENTS = ("torch==2.15.0", "numpy==2.5.4")
-LATEST_REQUIREMENTS = ("torch>=2.15.0", "numpy>=2.5.4")
+# aimnet's own dependencies include warp-lang and nvalchemi-toolkit-ops
+# (its neighbour list, DFT-D3 and Coulomb kernels, which also run on CPU).
+# They and torch are listed so that the versions in provenance are pinned
+# explicitly. numpy is listed because ModelResult holds numpy arrays; its pin
+# must exist on the CPU-only torch index that CI uses.
+TESTED_REQUIREMENTS = (
+    "aimnet==0.2.6",
+    "torch==2.15.0",
+    "warp-lang==1.20.0",
+    "nvalchemi-toolkit-ops==0.5.0",
+    "numpy==2.5.4",
+)
+LATEST_REQUIREMENTS = (
+    "aimnet>=0.2.6",
+    "torch>=2.15.0",
+    "warp-lang>=1.20.0",
+    "nvalchemi-toolkit-ops>=0.5.0",
+    "numpy>=2.5.4",
+)
+
+# The cap on latest: nvalchemi-toolkit-ops 0.5.0 requires Python <3.15, and
+# torch 2.15 has no wheels for CPython 3.15.
+TESTED_PYTHON = "==3.12.*"
+LATEST_PYTHON = ">=3.12,<3.15"
 
 ENVIRONMENT_PROFILES = {
     "tested": EnvironmentSpec(
-        name="torch-lj", python="==3.12.*", requirements=TESTED_REQUIREMENTS
+        name="aimnet2", python=TESTED_PYTHON, requirements=TESTED_REQUIREMENTS
     ),
     "latest": EnvironmentSpec(
-        name="torch-lj", python=">=3.12", requirements=LATEST_REQUIREMENTS
+        name="aimnet2", python=LATEST_PYTHON, requirements=LATEST_REQUIREMENTS
     ),
 }
 
 
-class TorchLJEnvironmentFactory(EnvironmentFactory[TorchLJ]):
-    # Every requirement and Python version that build() can return must be declared
-    # here. The contracts check this.
+class AIMNet2EnvironmentFactory(EnvironmentFactory[AIMNet2]):
     dependency_summary = DependencySummary(
         possible_requirements=TESTED_REQUIREMENTS + LATEST_REQUIREMENTS,
-        possible_python=("==3.12.*", ">=3.12"),
+        possible_python=(TESTED_PYTHON, LATEST_PYTHON),
     )
 
-    def build(self, spec: TorchLJ) -> EnvironmentSpec:
-        # Must be deterministic in the spec. Do not inspect the machine here.
+    def build(self, spec: AIMNet2) -> EnvironmentSpec:
         return ENVIRONMENT_PROFILES[spec.environment_profile]
