@@ -10,7 +10,11 @@ from atomforge_core.structure import StructureData
 from atomforge_core.structure_support import UnsupportedStructureError
 
 from atomforge_aimnet2.cache import fetch_checkpoint
-from atomforge_aimnet2.definitions import CHECKPOINTS
+from atomforge_aimnet2.definitions import (
+    CHECKPOINTS,
+    aimnet2_variant_info,
+    registry_name,
+)
 from atomforge_aimnet2.resources import torch_device
 from atomforge_aimnet2.spec import AIMNet2
 
@@ -32,10 +36,13 @@ def _quiet():
 
 
 class AIMNet2Executor(ModelExecutor[AIMNet2]):
-    """Loads the checkpoint (downloaded and checked against its pinned hash,
-    or the local weights, whose hash atomforge has checked) into aimnet's
-    AIMNet2Calculator, and evaluates structures through its documented
-    dictionary interface."""
+    """Loads the checkpoint into aimnet's AIMNet2Calculator and evaluates
+    structures through its documented dictionary interface. The checkpoint
+    is, by profile: ``tested``, the file at the URL pinned in definitions.py,
+    downloaded and checked against its pinned hash; ``latest``, whatever the
+    installed aimnet's registry names, through aimnet's own download and hash
+    check; with local weights, the user's file, whose hash atomforge has
+    checked."""
 
     def __init__(self, spec: AIMNet2, resolved_resources: ResolvedResources) -> None:
         super().__init__(spec, resolved_resources)
@@ -44,12 +51,10 @@ class AIMNet2Executor(ModelExecutor[AIMNet2]):
 
         self._torch = torch
         self._local = spec.weights is not None
-        # An absolute path, which aimnet always treats as a local file
-        # (never as a registry name).
-        path = self._checkpoint(spec).absolute()
+        self._reads_charge = aimnet2_variant_info(spec).reads_charge
         with _quiet():
             self._calc = AIMNet2Calculator(
-                str(path), device=torch_device(resolved_resources)
+                self._model_source(spec), device=torch_device(resolved_resources)
             )
         metadata = self._calc.metadata or {}
         species = metadata.get("implemented_species")
@@ -57,11 +62,15 @@ class AIMNet2Executor(ModelExecutor[AIMNet2]):
         self._charged = metadata.get("supports_charged_systems") is not False
 
     @staticmethod
-    def _checkpoint(spec: AIMNet2) -> Path:
+    def _model_source(spec: AIMNet2) -> str:
+        """An absolute path (which aimnet always treats as a local file,
+        never as a registry name), or a registry name for ``latest``."""
         if spec.weights is not None:
-            return spec.weights.path
+            return str(Path(spec.weights.path).absolute())
+        if spec.environment_profile == "latest":
+            return registry_name(spec.model, spec.member)
         checkpoint = CHECKPOINTS[(spec.model, spec.member)]
-        return fetch_checkpoint(checkpoint.url, checkpoint.sha256)
+        return str(fetch_checkpoint(checkpoint.url, checkpoint.sha256).absolute())
 
     def _check_local(self, structure: StructureData) -> None:
         """What a local checkpoint cannot take, known only after loading. The
@@ -83,6 +92,18 @@ class AIMNet2Executor(ModelExecutor[AIMNet2]):
                 "the local checkpoint is closed-shell and does not read the "
                 "spin multiplicity"
             )
+
+    def _charge(self, structure: StructureData) -> float:
+        if self._reads_charge:
+            # The worker sets a neutral charge for None before compute.
+            if structure.charge is None:
+                raise RuntimeError(
+                    "aimnet2: a variant that reads charge received charge=None"
+                )
+            return float(structure.charge)
+        # A variant that does not read charge (rxn): the worker has refused a
+        # net charge, and aimnet still requires the input, as neutral.
+        return 0.0
 
     @contextmanager
     def _model_state(self):
@@ -112,9 +133,7 @@ class AIMNet2Executor(ModelExecutor[AIMNet2]):
         data = {
             "coord": np.asarray(structure.positions, dtype=np.float64),
             "numbers": np.asarray(structure.numbers, dtype=np.int64),
-            # None only for a variant that does not read charge (rxn), which
-            # aimnet requires to be neutral; it still takes the input.
-            "charge": 0.0 if structure.charge is None else float(structure.charge),
+            "charge": self._charge(structure),
         }
         if self._calc.is_nse:
             # Set by the worker (a singlet for None): NSE reads spin.

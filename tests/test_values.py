@@ -5,7 +5,9 @@ box with stress and a water layer periodic in two directions, each with the
 charge and multiplicity it is given.
 Also checks the pinned hashes against the files aimnet downloaded, and that
 rotating a molecule leaves every checkpoint's energy unchanged and rotates
-its forces (the contracts check this for member 0 only).
+its forces (the contracts check this for member 0 only), and that
+atomforge's stress of the periodic water box matches a finite difference
+of aimnet's energy under strain.
 
 Runs every checkpoint, so it downloads all 24 (about 210 MB).
 
@@ -31,6 +33,15 @@ CPU_F32 = ExecutionResources(accelerator="cpu", precision="f32", strict=True)
 ENERGY_PER_ATOM = 1e-5  # eV
 FORCES = 1e-4  # eV/Å
 STRESS = 1e-5  # eV/Å³
+# atomforge's stress against the finite difference of aimnet's energy
+# (aimnet2_values.py, strain step 1e-3 on the 74 Å³ water box). The energy is
+# float32 underneath: its rounding, up to about 4e-5 eV (1e-8 of the total
+# energy), divided by step × volume (0.074 Å³), gives up to 5e-4 eV/Å³. The
+# error shrinks as the step grows (nse-2: 5.4e-4 at 5e-4, 2.6e-4 at 1e-3),
+# so it is rounding, not truncation. The water box's stress is 0.010 to
+# 0.066 eV/Å³ at its largest, so a sign or component-order error is far
+# outside this tolerance.
+STRESS_FINITE_DIFFERENCE = 5e-4  # eV/Å³
 # A rotation changes only the float32 rounding.
 ROTATION_ENERGY = 1e-4  # eV, for ethanol's total energy
 ROTATION_FORCES = 1e-4  # eV/Å
@@ -68,6 +79,34 @@ def test_rotation_leaves_the_energy_unchanged(name):
     rotation = VALUES["models"][name]["rotation"]
     assert rotation["energy"] <= ROTATION_ENERGY
     assert rotation["forces"] <= ROTATION_FORCES
+
+
+@pytest.mark.parametrize("name", list(VALUES["models"]))
+def test_finite_difference_stress_can_tell_a_wrong_sign(name):
+    """A sign error would move the largest component by twice its size:
+    require that to be at least ten times the tolerance."""
+    fd = np.asarray(VALUES["models"][name]["stress_finite_difference"]["stress"])
+    assert 2 * np.abs(fd).max() >= 10 * STRESS_FINITE_DIFFERENCE
+
+
+@pytest.mark.atomforge_runtime
+@pytest.mark.parametrize("name", list(VALUES["models"]))
+def test_stress_matches_finite_difference(atomforge_backend, name):
+    from atomforge_builtins.task.single_point import SinglePoint
+
+    family, member = variant(name)
+    recorded = VALUES["models"][name]["stress_finite_difference"]
+    structure = StructureData(**VALUES["structures"][recorded["structure"]])
+    task = SinglePoint(structure=structure, properties=frozenset({Property.STRESS}))
+    result = atomforge_backend.execute(
+        task, model=AIMNet2(model=family, member=member), exec_resources=CPU_F32
+    )
+    np.testing.assert_allclose(
+        np.asarray(result.stress),
+        recorded["stress"],
+        rtol=0,
+        atol=STRESS_FINITE_DIFFERENCE,
+    )
 
 
 @pytest.mark.atomforge_runtime

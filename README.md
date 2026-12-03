@@ -54,16 +54,25 @@ rest in the same way.
 ## Weights and the cache
 
 The 24 checkpoints (six families, four members, about 9 MB each) are the
-files listed in aimnet 0.2.6's model registry, on aimnet's Google Cloud
-Storage bucket. The plugin downloads them itself and checks each against the
-sha256 pinned in `definitions.py`, the same hash aimnet's registry
-records. A file replaced on the bucket fails the check rather than changing
-the results.
+files listed in aimnet's model registry, on aimnet's Google Cloud Storage
+bucket. Where they come from depends on the environment profile:
 
-The cache is `~/.atomforge/cache/aimnet2/<sha256>.pt`, or
+- `tested` (the default): the files of aimnet 0.2.6's registry. The plugin
+  downloads them itself from the URLs pinned in `definitions.py` and checks
+  each against its pinned sha256, the same hash aimnet 0.2.6 records. A file
+  replaced on the bucket fails the check rather than changing the results.
+- `latest`: the newest files. The plugin loads the model by its registry
+  name (`aimnet2-<model>_<member>`) through the installed aimnet, which
+  downloads the file its own registry names and checks it against the hash
+  in that registry. A newer aimnet that publishes new weights under the same
+  name changes the results of `latest` only, where the reference contract
+  shows it.
+
+The `tested` cache is `~/.atomforge/cache/aimnet2/<sha256>.pt`, or
 `$ATOMFORGE_AIMNET2_CACHE_DIR`. A download goes to a temporary file and is
-renamed into place after the hash check. Nothing is removed automatically;
-delete the folder to clear it.
+renamed into place after the hash check. `latest` uses aimnet's own cache,
+`~/.cache/aimnet` (or `$AIMNET_CACHE_DIR`). Nothing is removed
+automatically; delete the folders to clear them.
 
 ## Layout
 
@@ -109,7 +118,9 @@ The contracts run member 0 of each family (six checkpoints, about 53 MB).
   [model registry](https://github.com/isayevlab/aimnetcentral/blob/v0.2.6/src/aimnet/calculators/model_registry.yaml)
   and [model guide](https://isayevlab.github.io/aimnetcentral/models/guide/).
   The registry pins each file by URL and sha256, and aimnet checks the hash
-  after download; the plugin uses the same URLs and hashes. The bucket URLs
+  after download. In `tested` the plugin pins the same URLs and hashes
+  itself (aimnet 0.2.6's); in `latest` it takes whatever the installed
+  aimnet's registry names (see "Weights and the cache"). The bucket URLs
   are not versioned, so the weights are pinned by hash only. The same
   models are also on Hugging Face (`isayevlab/aimnet2-*`, MIT) as
   safetensors; the plugin does not use those. `test_values.py` checks the
@@ -152,9 +163,14 @@ The contracts run member 0 of each family (six checkpoints, about 53 MB).
 - **Outputs.** aimnet's `AIMNet2Calculator`, called through its documented
   dictionary interface, returns energy (eV), forces (eV/Å) and, for
   periodic structures, stress as a 3×3 array in eV/Å³ with ASE's sign
-  convention (checked against a finite difference of the energy under
-  strain, and by the contracts). Stress for a structure that is not periodic
-  in all three directions is an error.
+  convention. `test_values.py` checks atomforge's stress of a periodic
+  water box, for all 24 checkpoints, against a central finite difference of
+  aimnet's energy under symmetric strain (strain step 1e-3, computed outside
+  atomforge by `aimnet2_values.py`), to 5e-4 eV/Å³, the limit set by the
+  float32 energy; the largest component is 0.010 to 0.066 eV/Å³, so a sign
+  or component-order error would fail. The contracts check only that the
+  stress is symmetric. Stress for a structure that is not periodic in all
+  three directions is an error.
 - **Physics.** Forces and stress are derivatives of the energy with respect
   to positions and strain (aimnet's `calculators/derivatives.py`), so forces
   are conservative. The energy is built from interatomic distances and
@@ -175,11 +191,11 @@ The contracts run member 0 of each family (six checkpoints, about 53 MB).
 - **Global state.** Loading does not change torch's default dtype or the
   float32 matmul precision. The executor sets the matmul precision to
   `highest` (no TF32) around each compute.
-- **Files outside the environment.** The plugin's cache (above). warp
-  compiles its kernels on first use into its kernel cache
-  (`~/.cache/warp` on Linux, `~/Library/Caches/warp` on macOS). aimnet's own
-  cache (`~/.cache/aimnet`, or `$AIMNET_CACHE_DIR`) is not used by the
-  plugin; the tests' `aimnet2_values.py` uses it.
+- **Files outside the environment.** The plugin's cache (`tested`) and
+  aimnet's own cache, `~/.cache/aimnet` or `$AIMNET_CACHE_DIR` (`latest`, and
+  the tests' `aimnet2_values.py`); see above. warp compiles its kernels on
+  first use into its kernel cache (`~/.cache/warp` on Linux,
+  `~/Library/Caches/warp` on macOS).
 - **Warnings.** aimnet's warnings that it switches to DSF Coulomb for each
   periodic evaluation, and that models of different families are loaded in
   one process, are silenced in the executor.

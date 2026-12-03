@@ -273,6 +273,11 @@ AIMNet2Metadata = ModelMetadata(
 )
 
 
+def registry_name(model: str, member: int) -> str:
+    """aimnet's registry name of a checkpoint, e.g. ``aimnet2-nse_0``."""
+    return f"{FAMILIES[model].registry_name}_{member}"
+
+
 def aimnet2_variant_info(spec) -> VariantInfo:
     """Declared facts about each variant. Local weights (``model=None``) are
     the user's own checkpoint, whose elements and whether it reads charge and
@@ -286,11 +291,20 @@ def aimnet2_variant_info(spec) -> VariantInfo:
             reads_spin=True,
         )
     family = FAMILIES[spec.model]
-    checkpoint = CHECKPOINTS[(spec.model, spec.member)]
+    if spec.environment_profile == "latest":
+        # The newest files: whatever the installed aimnet's registry names,
+        # checked against the hash in that registry.
+        source = (
+            f"aimnet registry {registry_name(spec.model, spec.member)} "
+            "(the installed aimnet's file and hash)"
+        )
+    else:
+        checkpoint = CHECKPOINTS[(spec.model, spec.member)]
+        source = f"{checkpoint.url} (sha256 {checkpoint.sha256})"
     return VariantInfo(
         description=f"{family.description} Ensemble member {spec.member}.",
         level_of_theory=family.level_of_theory,
-        checkpoint=f"{checkpoint.url} (sha256 {checkpoint.sha256})",
+        checkpoint=source,
         parameters=family.parameters,
         elements=family.elements,
         reads_charge=family.reads_charge,

@@ -16,6 +16,7 @@ from atomforge_aimnet2.definitions import (
     MEMBERS,
     AIMNet2ResourceCapabilities,
     aimnet2_variant_info,
+    registry_name,
 )
 from atomforge_aimnet2.resources import torch_device
 from atomforge_aimnet2.spec import AIMNet2
@@ -142,3 +143,20 @@ def test_every_declared_accelerator_has_a_translation():
 def test_undeclared_accelerator_is_rejected():
     with pytest.raises(ValueError, match="mps"):
         torch_device(ResolvedResources(accelerator="mps", precision="f32"))
+
+
+def test_checkpoint_per_profile():
+    tested = aimnet2_variant_info(AIMNet2(model="nse", member=2))
+    latest = aimnet2_variant_info(
+        AIMNet2(model="nse", member=2, environment_profile="latest")
+    )
+    pinned = CHECKPOINTS[("nse", 2)]
+    assert tested.checkpoint == f"{pinned.url} (sha256 {pinned.sha256})"
+    assert "aimnet2-nse_2" in latest.checkpoint
+    assert pinned.sha256 not in latest.checkpoint
+
+
+def test_registry_names_follow_aimnet():
+    assert registry_name("wb97m-d3", 0) == "aimnet2-wb97m-d3_0"
+    assert registry_name("b973c-2025-d3", 3) == "aimnet2-b973c-2025-d3_3"
+    assert registry_name("pd", 1) == "aimnet2-pd_1"

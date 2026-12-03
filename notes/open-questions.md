@@ -33,3 +33,11 @@
   multiplicity are consistent with the number of electrons (for example a
   singlet with an odd electron count). A closed-shell model given a radical
   at multiplicity 1 evaluates it as if it were closed-shell.
+- **Cached checkpoints are not re-hashed.** `fetch_checkpoint` checks the
+  sha256 after download only; a file already in the cache is used as it is.
+  A cache file changed or damaged afterwards would load unchecked (aimnet's
+  own cache, used by `latest`, re-hashes on every load).
+- **Leftover temporary files.** A download writes `.tmp-<pid>-<sha256>.pt`
+  in the cache directory and removes it in a `finally`. A worker killed with
+  SIGKILL during a download leaves the file behind; nothing cleans it up
+  (it is never read, since only the renamed file is).

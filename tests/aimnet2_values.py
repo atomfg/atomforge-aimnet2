@@ -7,7 +7,10 @@ calculator, AIMNet2ASE, with their charge and multiplicity, and writes
 energy, forces and stress, the structures, the hashes of the files aimnet
 downloaded and the versions to aimnet2_values.json. It also records, per
 checkpoint, how much a rotation changes the energy and the rotated forces of
-one molecule, for the members the contracts do not run.
+one molecule, for the members the contracts do not run, and the stress of
+the periodic water box as a central finite difference of aimnet's energy
+under symmetric strain (step STRAIN_STEP), an independent check of the
+stress's sign, units and component order.
 
 Run with the tested pins, outside the plugin's environment (aimnet caches
 its downloads in ~/.cache/aimnet, or $AIMNET_CACHE_DIR):
@@ -129,6 +132,34 @@ def rotation_matrix(seed: int) -> np.ndarray:
     return q if np.linalg.det(q) > 0 else -q
 
 
+# Strain step of the finite-difference stress. aimnet's energy is float32
+# underneath: steps of 1e-4 and 3e-4 are dominated by its rounding, 3e-3
+# by truncation; 1e-3 agreed best with the analytic stress (to 8e-5 eV/Å³
+# or better, for member 0 of each family).
+STRAIN_STEP = 1e-3
+
+
+def finite_difference_stress(base, atoms: Atoms, charge: int, mult: int):
+    """(1/V) dE/dε_ij by central differences, with the atoms strained along
+    with the cell."""
+    volume = atoms.get_volume()
+    stress = np.zeros((3, 3))
+    for i in range(3):
+        for j in range(3):
+            energies = []
+            for sign in (1, -1):
+                strain = np.zeros((3, 3))
+                strain[i, j] += sign * STRAIN_STEP / 2
+                strain[j, i] += sign * STRAIN_STEP / 2
+                strained = atoms.copy()
+                strained.set_cell(
+                    atoms.cell.array @ (np.eye(3) + strain), scale_atoms=True
+                )
+                energies.append(evaluate(base, strained, charge, mult)["energy"])
+            stress[i, j] = (energies[0] - energies[1]) / (2 * STRAIN_STEP) / volume
+    return stress
+
+
 def evaluate(base, atoms: Atoms, charge: int, mult: int) -> dict:
     from aimnet.calculators import AIMNet2ASE
 
@@ -193,6 +224,13 @@ def main() -> None:
                             - np.asarray(original["forces"]) @ rotation.T
                         ).max()
                     ),
+                },
+                "stress_finite_difference": {
+                    "structure": "water-box",
+                    "strain_step": STRAIN_STEP,
+                    "stress": finite_difference_stress(
+                        base, *all_structures["water-box"]
+                    ).tolist(),
                 },
             }
     (HERE / "aimnet2_values.json").write_text(json.dumps(out, indent=1) + "\n")

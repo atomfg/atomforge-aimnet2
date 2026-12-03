@@ -27,11 +27,13 @@ jobs:
     uses: atomfg/atomforge/.github/workflows/plugin-tests.yml@main
     with:
       atomforge-ref: ${{ inputs.atomforge-ref || 'main' }}
-      # Where the model's files are kept between runs: the checkpoints, and
-      # warp's compiled kernels (aimnet's neighbour list, DFT-D3 and Coulomb
-      # kernels are compiled on first use).
+      # Where the model's files are kept between runs: the pinned checkpoints
+      # (tested), aimnet's own downloads (latest), and warp's compiled kernels
+      # (aimnet's neighbour list, DFT-D3 and Coulomb kernels are compiled on
+      # first use).
       cache-paths: |
         ~/.atomforge/cache/aimnet2
+        ~/.cache/aimnet
         ~/.cache/warp
       # The CPU torch index mirrors requests only at 2.28.1, and aimnet needs
       # >=2.32.3: take each package at its best version across the indexes.
