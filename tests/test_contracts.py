@@ -10,6 +10,7 @@ architecture and code path; tests/test_values.py runs all 24 checkpoints.
 --atomforge-all-variants runs the contracts on all 24 (about 210 MB).
 """
 
+import platform
 import shutil
 from pathlib import Path
 
@@ -17,12 +18,29 @@ from atomforge_core.model.weights import LocalWeights
 from atomforge_core.resources.resource_models import ExecutionResources
 from atomforge_core.structure import StructureData
 from atomforge_testing import ModelManifestCase, ModelPluginContract, structures
+from atomforge_testing.physics import REFERENCE_TOLERANCES, ReferenceTolerances
 
 from atomforge_aimnet2.cache import fetch_checkpoint
 from atomforge_aimnet2.definitions import CHECKPOINTS
 from atomforge_aimnet2.manifest import aimnet2_manifest
 
 PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
+
+# The references (tests/test_contracts/) were recorded on an arm64 Mac. On
+# another CPU architecture float32 kernels round differently: CI's x86
+# runners reproduced the b973c-d3-0 forces on the Si bulk only to 4.3e-4
+# eV/Å (relative 1.9e-4), above the default 3e-4. Off the recording machine
+# the forces get the 1e-3 eV/Å that test_values.py uses for the same reason;
+# energies and stress keep the defaults.
+RECORDING_MACHINE = ("Darwin", "arm64")
+if (platform.system(), platform.machine()) == RECORDING_MACHINE:
+    REFERENCES = REFERENCE_TOLERANCES
+else:
+    REFERENCES = ReferenceTolerances(
+        energy_per_atom=REFERENCE_TOLERANCES.energy_per_atom,
+        forces=1e-3,
+        stress=REFERENCE_TOLERANCES.stress,
+    )
 
 
 def water_box() -> StructureData:
@@ -88,4 +106,5 @@ class TestAIMNet2(ModelPluginContract):
             "rxn-0",
         ),
         local_weights_factory=aimnet2_local_weights,
+        reference_tolerances=REFERENCES,
     )
